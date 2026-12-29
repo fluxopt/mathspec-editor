@@ -59,6 +59,30 @@ export function keysOf(state: EditorState, pair: SyntaxNode): { key: string | nu
   return { key: text(pair.getChild('Key')), parent: outer?.name === 'Pair' ? text(outer.getChild('Key')) : null }
 }
 
+/** The keys that lead to *node* from the top of the file, its own last where it is a pair or stands in one. */
+export function pathOf(state: EditorState, node: SyntaxNode): string[] {
+  const path: string[] = []
+  for (let up: SyntaxNode | null = node; up; up = up.parent) {
+    const key = up.name === 'Pair' ? keysOf(state, up).key : null
+    if (key !== null) path.unshift(key)
+  }
+  return path
+}
+
+/**
+ * Where *pos* stands in the innermost braces around it: the keys that lead to them, and the key whose value is being
+ * written, `null` where a key is. `null` outside braces, and in a list or a quoted text inside them.
+ */
+export function inBraces(state: EditorState, pos: number): { path: string[]; key: string | null } | null {
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1)
+  while (node && !['FlowMapping', 'FlowSequence', 'QuotedLiteral'].includes(node.name)) node = node.parent
+  if (node?.name !== 'FlowMapping') return null
+  const before = state.sliceDoc(node.from, pos)
+  const value = /([\w-]+):\s[^{}[\],]*$/.exec(before)
+  if (!value && !/[{,]\s*[\w-]*$/.test(before)) return null
+  return { path: pathOf(state, node), key: value && value[1] }
+}
+
 /** The names a file declares, and apart from them the mappings of each dimension, which an expression reads as `dimension[mapping]`. */
 export interface Names {
   declared: Map<string, Declared>
@@ -140,15 +164,17 @@ function dimensionsFrom({ declared }: Names, present: string[], from: number): C
 }
 
 /**
- * What the value at *pos* is, by the tree, which knows what a line alone cannot say: the key inside braces, and the key
- * that text in a block belongs to. `null` where a key is being typed.
+ * What the value at *pos* is, by the tree, which knows what a line alone cannot say: the key that braces, or text in a
+ * block, belong to. `null` where a key is being typed.
  */
 function roleAt(state: EditorState, pos: number): 'math' | 'dimensions' | null {
+  const braces = inBraces(state, pos)
+  if (braces) return braces.key === null ? null : roleOf(braces.key, braces.path.at(-1) ?? null)
   const line = state.doc.lineAt(pos)
   const alone = /^\s*[\w-]*$/.test(line.text.slice(0, pos - line.from))
   let inBlock = false
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
-    if (node.name === 'Key') return null
+    if (node.name === 'FlowMapping') return null
     if (node.name === 'BlockLiteral') inBlock = true
     if (node.name !== 'Pair') continue
     const { key, parent } = keysOf(state, node)

@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language'
-import type { EditorState } from '@codemirror/state'
+import { type EditorState, Prec } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, type Tooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
@@ -90,22 +90,25 @@ const build = (view: EditorView): DecorationSet =>
  * Colour a spec by meaning, beyond what YAML's grammar can tell: names in an expression or condition by the section
  * that declares them, dimension lists, descriptions as prose, and plain numbers, booleans and nulls as literals. A
  * name the file declares nowhere is underlined, outside a macro's template, whose own arguments are names too. The
- * names come from the editor's own table, `names`, which completion and hover read too.
+ * names come from the editor's own table, `names`, which completion and hover read too. It goes before every theme, which
+ * would otherwise colour a quoted expression as one string.
  */
 export const specHighlight = [
   names,
-  ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet
-      constructor(view: EditorView) {
-        this.decorations = build(view)
-      }
-      update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState))
-          this.decorations = build(update.view)
-      }
-    },
-    { decorations: (plugin) => plugin.decorations },
+  Prec.highest(
+    ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet
+        constructor(view: EditorView) {
+          this.decorations = build(view)
+        }
+        update(update: ViewUpdate) {
+          if (update.docChanged || update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState))
+            this.decorations = build(update.view)
+        }
+      },
+      { decorations: (plugin) => plugin.decorations },
+    ),
   ),
 ]
 

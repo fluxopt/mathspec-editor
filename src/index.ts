@@ -1,6 +1,6 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { yaml } from '@codemirror/lang-yaml'
+import { yaml, yamlLanguage } from '@codemirror/lang-yaml'
 import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
 import { type Diagnostic, forceLinting, lintGutter, linter } from '@codemirror/lint'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
@@ -26,7 +26,7 @@ const theme = EditorView.theme({
     backgroundColor: 'color-mix(in srgb, var(--mathspec-accent) 22%, transparent) !important',
   },
   '.cm-tooltip': { backgroundColor: 'var(--mathspec-surface)', color: 'var(--mathspec-ink)', border: '1px solid var(--mathspec-rule)', borderRadius: '6px', maxWidth: '36rem' },
-  '.cm-tooltip-hover, .cm-tooltip-lint': { padding: '0.4rem 0.6rem', fontSize: '0.8rem', lineHeight: '1.45' },
+  '.cm-tooltip-lint': { padding: '0.4rem 0.6rem', fontSize: '0.8rem', lineHeight: '1.45' },
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--mathspec-accent)', color: '#fff' },
   '.cm-foldPlaceholder': { backgroundColor: 'var(--mathspec-surface)', border: '1px solid var(--mathspec-rule)', color: 'var(--mathspec-muted)' },
 })
@@ -74,11 +74,28 @@ export function showRefusal(view: EditorView, refused: string | null): void {
 }
 
 /**
- * A CodeMirror editor for a mathspec file: highlighting, folding and search, with mathspec's own schema completing
- * keys, explaining them on hover and marking what it refuses as you type, and the names the file declares coloured,
- * completed and explained wherever an expression uses them. The colours come from `mathspec-editor/style.css`.
+ * mathspec's language for an editor with a look of its own: YAML, with each name an expression uses coloured by what the
+ * file declares it as, mathspec's own schema completing keys, explaining them on hover and marking what it refuses as you
+ * type, and the names the file declares completed and explained. Completion shows where the editor has `autocompletion()`.
+ * The colours come from `mathspec-editor/style.css`, the dark ones under a theme that CodeMirror knows as dark.
  */
 export const mathspec: Extension = [
+  yaml(),
+  yamlLanguage.data.of({ autocomplete: completeFromSchema }),
+  yamlLanguage.data.of({ autocomplete: completeNames }),
+  refusal,
+  linter((v) => [...schemaDiagnostics(v.state.doc.toString()), ...v.state.field(refusal)], {
+    delay: 300,
+    needsRefresh: (update) => update.transactions.some((tr) => tr.effects.some((e) => e.is(setRefusal))),
+  }),
+  hoverTooltip((v, pos, side) => hoverFromSchema(v.state, pos, side)),
+  hoverTooltip(hoverName),
+  specHighlight,
+  EditorView.baseTheme({ '&dark': { colorScheme: 'dark' } }),
+]
+
+/** A whole editor for a mathspec file: the `mathspec` language, with line numbers, folding, search, keys and a theme that follows the page. */
+export const mathspecEditor: Extension = [
   lineNumbers(),
   highlightActiveLineGutter(),
   foldGutter(),
@@ -88,20 +105,12 @@ export const mathspec: Extension = [
   indentOnInput(),
   bracketMatching(),
   closeBrackets(),
-  autocompletion({ override: [completeFromSchema, completeNames] }),
+  autocompletion(),
   highlightActiveLine(),
   highlightSelectionMatches(),
   EditorState.tabSize.of(2),
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
-  yaml(),
-  refusal,
-  linter((v) => [...schemaDiagnostics(v.state.doc.toString()), ...v.state.field(refusal)], {
-    delay: 300,
-    needsRefresh: (update) => update.transactions.some((tr) => tr.effects.some((e) => e.is(setRefusal))),
-  }),
-  hoverTooltip((v, pos) => hoverFromSchema(v.state.doc, pos)),
-  hoverTooltip(hoverName),
+  mathspec,
   syntaxHighlighting(highlight),
-  specHighlight,
   theme,
 ]

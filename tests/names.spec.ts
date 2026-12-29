@@ -53,8 +53,17 @@ for (const { id, text, has = [], not = [] } of [
   { id: 'an alias has the mappings of its dimension', text: 'objective:\n  expression: at(load, by=other_gen[a|', has: ['at_bus'], not: ['load'] },
   { id: 'over= offers dimensions', text: 'objective:\n  expression: sum(p, over=|', has: DIMENSIONS, not: ['load', 'sum'] },
   { id: 'a second dimension in over=', text: 'objective:\n  expression: sum(p, over=[hour, g|', has: ['gen'], not: ['load', 'sum'] },
-  { id: 'dims leaves out what it lists', text: 'expressions:\n  q: { dims: [hour, |', has: ['bus', 'gen'], not: ['hour', 'load'] },
+  { id: 'dims leaves out what it lists', text: 'expressions:\n  q: { dims: [hour, |', has: ['bus', 'gen'], not: ['hour', 'load', 'expression'] },
   { id: 'dims as a block list', text: 'expressions:\n  q:\n    dims:\n      - hour\n      - |', has: ['bus', 'gen'], not: ['hour', 'load'] },
+  { id: 'keys in empty braces', text: 'expressions:\n  q: { | }', has: ['dims', 'expression', 'adds_to'], not: ['load', 'sum'] },
+  { id: 'a key half typed in braces', text: 'expressions:\n  q: { dims: [hour], ex| }', has: ['expression'], not: ['load', 'sum'] },
+  { id: 'a key in braces that do not close yet', text: 'expressions:\n  q: { dims: [hour], |', has: ['expression'], not: ['load', 'sum'] },
+  { id: 'a key in braces over two lines', text: 'expressions:\n  q: { dims: [hour],\n    ex| }', has: ['expression'], not: ['load', 'sum'] },
+  { id: 'a key in braces inside braces', text: 'given:\n  variables: { q: { | } }', has: ['dims', 'domain'], not: ['variables', 'load'] },
+  { id: 'a value the schema lists, in braces', text: 'given:\n  variables:\n    q: { domain: | }', has: ['continuous', 'integer', 'binary'], not: ['dims', 'load'] },
+  { id: 'an expression not begun, in braces', text: 'expressions:\n  q: { expression: | }', has: ['load', 'sum'], not: ['dims'] },
+  { id: 'a quoted expression in braces', text: 'expressions:\n  q: { expression: "sum(p, lo|" }', has: ['load'], not: ['dims'] },
+  { id: 'nothing after a value in braces', text: 'expressions:\n  q: { dims: [hour] | }', not: ['expression', 'load'] },
   { id: 'a value the schema lists', text: 'given:\n  variables:\n    q:\n      domain: |', has: ['continuous', 'integer', 'binary'], not: ['load'] },
 ])
   test(`completion: ${id}`, () => {
@@ -62,6 +71,11 @@ for (const { id, text, has = [], not = [] } of [
     for (const label of has) expect(labels).toContain(label)
     for (const label of not) expect(labels).not.toContain(label)
   })
+
+test('completion: braces offer keys once one is begun or asked for', () => {
+  expect(offered('expressions:\n  q: { |', false), 'nothing is typed and nothing asked').toEqual([])
+  expect(offered('expressions:\n  q: { e|', false)).toContain('expression')
+})
 
 /** The kind of every *word* that has one in the declarations above and *text*. */
 function kinds(text: string, word: string): string[] {

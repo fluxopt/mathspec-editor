@@ -44,24 +44,40 @@ import 'mathspec-editor/style.css'
 `readOnly` and `refused` are optional. `refused` is the text of the error that
 mathspec or a solver gave for the file.
 
-Anywhere else, the same editor as a CodeMirror extension:
+Without React, the same editor as a CodeMirror extension:
 
 ```ts
 import { EditorView } from '@codemirror/view'
-import { mathspec, showRefusal } from 'mathspec-editor'
+import { mathspecEditor, showRefusal } from 'mathspec-editor'
 import 'mathspec-editor/style.css'
 
-const view = new EditorView({ doc: text, extensions: [mathspec], parent })
+const view = new EditorView({ doc: text, extensions: [mathspecEditor], parent })
 showRefusal(view, "Constraint 'balance': …")
 ```
 
+In a CodeMirror editor that has a set-up and a theme of its own, the language
+alone:
+
+```ts
+import { basicSetup, EditorView } from 'codemirror'
+import { mathspec } from 'mathspec-editor'
+import 'mathspec-editor/style.css'
+
+new EditorView({ doc: text, extensions: [basicSetup, yourTheme, mathspec], parent })
+```
+
+`mathspec` colours the names, completes, explains and checks. Line numbers,
+folding, shortcuts, fonts and the look of the rest stay yours. Completion needs
+CodeMirror's `autocompletion()`, which `basicSetup` includes.
+
 The colours are the variables at the top of [`src/style.css`](src/style.css). Set
-one on your own `:root` to change it. They follow the `color-scheme` of the page.
+one on your own `:root` to change it. They follow the `color-scheme` of the page,
+and are the dark ones under a theme that CodeMirror knows as dark.
+
+It is no extension for VS Code, whose editor is not CodeMirror.
 
 ## What it does not do
 
-- Completion of keys works in indented YAML, and not inside braces, as in
-  `load: { dims: [bus] }`. Names complete in both.
 - A file whose YAML does not parse when it is opened has no names yet, so every
   name is underlined until it parses.
 
@@ -72,7 +88,7 @@ Requires Node 22.
 ```bash
 npm ci
 npm run mathspec   # the schema and the examples of the mathspec tag
-npm run dev        # any of the examples in the editor
+npm run dev        # any of the examples in the editor; /host.html is the language in another editor
 npm test
 ```
 

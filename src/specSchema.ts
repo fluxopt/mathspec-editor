@@ -1,10 +1,12 @@
 import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import type { Diagnostic } from '@codemirror/lint'
-import type { Text } from '@codemirror/state'
+import { syntaxTree } from '@codemirror/language'
+import type { EditorState, Text } from '@codemirror/state'
 import type { Tooltip } from '@codemirror/view'
 import { type Document, isMap, isScalar, parseDocument } from 'yaml'
 
+import { inBraces, pathOf } from './specNames.js'
 import schema from './mathspec.schema.json' with { type: 'json' }
 
 /** The part of a JSON schema this file reads: mathspec's uses no other keywords that shape a document. */
@@ -129,39 +131,46 @@ export function schemaDiagnostics(text: string): Diagnostic[] {
   })
 }
 
-/** Keys the schema names for the block the cursor is in, or the values it allows for the key the cursor follows. */
+/** The values the schema lists for the key at *path*, from *from*. */
+function choicesFrom(path: string[], from: number): CompletionResult | null {
+  const choices = choicesAt(path)
+  return choices.length ? { from, options: choices.map((c) => ({ label: String(c), type: 'enum' })) } : null
+}
+
+/** The keys the schema names for the block at *path*, from *from*. */
+function keysFrom(path: string[], from: number): CompletionResult | null {
+  const options: Completion[] = keysAt(path).map(([name, node]) => ({ label: name, type: 'property', apply: `${name}: `, info: explain(node) || undefined }))
+  return options.length ? { from, options, validFor: /^[\w-]*$/ } : null
+}
+
+/** Keys the schema names for the block or the braces the cursor is in, or the values it allows for the key the cursor follows. */
 export function completeFromSchema(context: CompletionContext): CompletionResult | null {
+  const braces = inBraces(context.state, context.pos)
+  if (braces) {
+    const typed = context.matchBefore(/[\w-]+/)
+    const from = typed?.from ?? context.pos
+    if (braces.key !== null) return choicesFrom([...braces.path, braces.key], from)
+    return typed || context.explicit ? keysFrom(braces.path, from) : null
+  }
   const line = context.state.doc.lineAt(context.pos)
   const before = line.text.slice(0, context.pos - line.from)
   const value = /^(\s*)([\w-]+):\s+(\S*)$/.exec(before)
-  if (value) {
-    const choices = choicesAt([...pathAbove(context.state.doc, line.number, value[1].length), value[2]])
-    return choices.length ? { from: context.pos - value[3].length, options: choices.map((c) => ({ label: String(c), type: 'enum' })) } : null
-  }
+  if (value) return choicesFrom([...pathAbove(context.state.doc, line.number, value[1].length), value[2]], context.pos - value[3].length)
   const key = /^(\s*)([\w-]*)$/.exec(before)
   if (!key || (!key[2] && !context.explicit)) return null
-  const options: Completion[] = keysAt(pathAbove(context.state.doc, line.number, key[1].length)).map(([name, node]) => ({
-    label: name,
-    type: 'property',
-    apply: `${name}: `,
-    info: explain(node) || undefined,
-  }))
-  return options.length ? { from: context.pos - key[2].length, options, validFor: /^[\w-]*$/ } : null
+  return keysFrom(pathAbove(context.state.doc, line.number, key[1].length), context.pos - key[2].length)
 }
 
-/** What the schema says about the key under the cursor. */
-export function hoverFromSchema(doc: Text, pos: number): Tooltip | null {
-  const line = doc.lineAt(pos)
-  const opened = /^(\s*)(?:-\s+)?([\w-]+):/.exec(line.text)
-  if (!opened) return null
-  const from = line.from + opened[0].length - opened[2].length - 1
-  if (pos < from || pos > from + opened[2].length) return null
-  const node = at([...pathAbove(doc, line.number, opened[1].length), opened[2]])
+/** What the schema says about the key under the cursor, on the *side* of *pos* the pointer is. */
+export function hoverFromSchema(state: EditorState, pos: number, side: -1 | 1): Tooltip | null {
+  const inner = syntaxTree(state).resolveInner(pos, side)
+  const key = inner.name === 'Key' ? inner : inner.parent?.name === 'Key' ? inner.parent : null
+  const node = key && at(pathOf(state, key))
   const text = node && explain(node)
   if (!text) return null
   return {
-    pos: from,
-    end: from + opened[2].length,
+    pos: key.from,
+    end: key.to,
     above: true,
     create: () => {
       const dom = document.createElement('div')

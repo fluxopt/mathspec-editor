@@ -2,10 +2,10 @@ import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useRef } from 'react'
 
-import { mathspec, showRefusal } from './index.js'
+import { mathspecEditor, showRefusal } from './index.js'
 
 /**
- * The model's YAML in the `mathspec` editor, under it a legend of the colours. *refused* is the message mathspec or a
+ * The model's YAML in the `mathspecEditor`, under it a legend of the colours. *refused* is the message mathspec or a
  * solver refused the file with, marked on the line it names and scrolled into view, until the text changes.
  */
 export function SpecEditor({
@@ -31,7 +31,7 @@ export function SpecEditor({
       state: EditorState.create({
         doc: value,
         extensions: [
-          mathspec,
+          mathspecEditor,
           editable.current.of(EditorState.readOnly.of(readOnly)),
           EditorView.contentAttributes.of({ 'aria-label': 'The model, in YAML' }),
           EditorView.updateListener.of((update) => {
