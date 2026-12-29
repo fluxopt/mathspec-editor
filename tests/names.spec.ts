@@ -48,7 +48,7 @@ for (const { id, text, has = [], not = [] } of [
   { id: 'a condition in a block', text: 'assumptions:\n  a:\n    holds: >-\n      load > 0\n      AND ea|', has: ['early', 'AND'] },
   { id: 'a word alone on a line of a block', text: 'assumptions:\n  a:\n    holds: >-\n      ea|', has: ['early'] },
   { id: 'a key gets keys and no names', text: 'expressions:\n  total:\n    ex|', has: ['expression', 'cases', 'adds_to'], not: ['load', 'sum'] },
-  { id: 'a key in braces gets no names', text: 'expressions:\n  total: { expression: p, lo|: 1 }', not: ['load', 'sum'] },
+  { id: 'a key in braces gets no names', text: 'expressions:\n  total: { expression|: p }', not: ['load', 'sum'] },
   { id: 'brackets offer the mappings of their dimension', text: 'objective:\n  expression: at(load, by=gen[a|', has: ['at_bus'], not: ['load', 'sum'] },
   { id: 'an alias has the mappings of its dimension', text: 'objective:\n  expression: at(load, by=other_gen[a|', has: ['at_bus'], not: ['load'] },
   { id: 'over= offers dimensions', text: 'objective:\n  expression: sum(p, over=|', has: DIMENSIONS, not: ['load', 'sum'] },
