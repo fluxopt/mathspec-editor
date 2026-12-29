@@ -1,0 +1,35 @@
+/*
+ * The editor's colours. Set any of these on your own :root to change one. They follow the page's `color-scheme`, light
+ * where it sets none. The name colours are at least 4.8:1 on the editor's highlighted line, and apart under every common
+ * colour-vision deficiency.
+ */
+:where(:root) {
+  --mathspec-ink: light-dark(#1d1d1b, #ededea);
+  --mathspec-page: light-dark(#f4f4f2, #111110);
+  --mathspec-surface: light-dark(#fcfcfb, #1a1a19);
+  --mathspec-muted: light-dark(#6b6b66, #a3a39e);
+  --mathspec-rule: light-dark(#e2e2de, #2c2c2a);
+  --mathspec-accent: light-dark(#2a78d6, #3987e5);
+  --mathspec-choice: light-dark(#bd3605, #f2946a);
+  --mathspec-data: light-dark(#813ee0, #b48af2);
+  --mathspec-set: light-dark(#037182, #11d8ce);
+  --mathspec-word: light-dark(#5f5f5a, #a3a39e);
+  --mathspec-prose: light-dark(#5f5f5a, #a8a8a2);
+  --mathspec-error: light-dark(#d03b3b, #e05555);
+}
+
+.cm-ms-choice { color: var(--mathspec-choice); font-style: italic; }
+.cm-ms-data { color: var(--mathspec-data); }
+.cm-ms-set { color: var(--mathspec-set); }
+.cm-ms-constraint { color: var(--mathspec-ink); font-weight: 600; }
+.cm-ms-word { color: var(--mathspec-word); font-weight: 600; }
+.cm-ms-operator { color: var(--mathspec-word); }
+.cm-ms-literal { color: var(--mathspec-data); }
+.cm-ms-prose { color: var(--mathspec-prose); }
+.cm-ms-unknown { text-decoration: underline wavy var(--mathspec-error) 1px; text-underline-offset: 3px; }
+.spec-legend {
+  display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; margin: 0.4rem 0 0; font-size: 0.78rem; color: var(--mathspec-muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.spec-editor-wrap .cm-diagnosticText, .cm-schema-hover { white-space: pre-wrap; }
+.cm-schema-hover { max-width: 32rem; }

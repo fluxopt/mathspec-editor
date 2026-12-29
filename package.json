@@ -1,0 +1,59 @@
+{
+  "name": "mathspec-editor",
+  "version": "0.1.0",
+  "description": "A code editor for mathspec models: colours, completion, hover and checks",
+  "license": "MIT",
+  "repository": "github:fluxopt/mathspec-editor",
+  "type": "module",
+  "mathspec": "v0.5.0a2",
+  "exports": {
+    ".": "./dist/index.js",
+    "./react": "./dist/SpecEditor.js",
+    "./style.css": "./dist/style.css"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "dev": "vite demo",
+    "mathspec": "bash scripts/mathspec.sh",
+    "build": "tsc -p tsconfig.build.json && cp src/style.css dist/",
+    "check": "tsc --noEmit",
+    "test": "playwright test",
+    "prepare": "npm run build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-yaml": "^6.1.4",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "ajv": "^8.21.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,11 +1,11 @@
-import { Ajv2020, type ErrorObject } from 'ajv/dist/2020'
+import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import type { Diagnostic } from '@codemirror/lint'
 import type { Text } from '@codemirror/state'
 import type { Tooltip } from '@codemirror/view'
 import { type Document, isMap, isScalar, parseDocument } from 'yaml'
 
-import schema from './mathspec.schema.json'
+import schema from './mathspec.schema.json' with { type: 'json' }
 
 /** The part of a JSON schema this file reads: mathspec's uses no other keywords that shape a document. */
 interface Node {
@@ -20,7 +20,7 @@ interface Node {
   anyOf?: Node[]
 }
 
-const root = schema as Node & { $defs: Record<string, Node> }
+const root = schema as unknown as Node & { $defs: Record<string, Node> }
 const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema)
 
 const deref = (node: Node): Node => (node.$ref ? deref(root.$defs[node.$ref.replace('#/$defs/', '')]) : node)

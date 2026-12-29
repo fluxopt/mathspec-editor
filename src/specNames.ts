@@ -1,6 +1,7 @@
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
-import { StateField, type Text } from '@codemirror/state'
-import type { EditorView, Tooltip } from '@codemirror/view'
+import { syntaxTree } from '@codemirror/language'
+import { type EditorState, StateField, type Text } from '@codemirror/state'
+import type { SyntaxNode } from '@lezer/common'
 import { parseDocument } from 'yaml'
 
 /** What a name stands for, by the section of the file that declares it. */
@@ -11,6 +12,10 @@ export interface Declared {
   kind: Kind
   section: string
   dims: string[]
+  /** The dimension a mapping's values are labels of. */
+  to?: string
+  /** The dimension an alias has the labels and the mappings of. */
+  alias?: string
   description?: string
 }
 
@@ -18,61 +23,94 @@ export interface Declared {
 const SECTIONS: Record<string, [Kind, string]> = {
   dimensions: ['set', 'dimension'],
   parameters: ['data', 'parameter'],
-  relations: ['data', 'relation'],
   variables: ['choice', 'variable'],
   expressions: ['choice', 'expression'],
   constraints: ['constraint', 'constraint'],
+  conditions: ['data', 'condition'],
   macros: ['word', 'macro'],
 }
 
-/** The keys whose value is mathspec's expression or where language. */
-export const MATH = new Set(['expression', 'where', 'holds', 'when', 'lower', 'upper', 'template'])
+/** The keys whose value is an expression or a condition, or the one name an expression could read. */
+const MATH = new Set(['expression', 'where', 'holds', 'when', 'condition', 'otherwise', 'lower', 'upper', 'template', 'by', 'activity', 'adds_to', 'variable', 'values'])
+
+/** The sections whose entry may be its expression or condition alone, without a key of its own. */
+const SHORT = new Set(['assumptions', 'conditions', 'expressions'])
 
 /** The keys whose value names dimensions. */
-export const SETS = new Set(['dims', 'over', 'along'])
+const SETS = new Set(['dims', 'over', 'along', 'dim', 'alias'])
 
-/** The language's own words: mathspec 0.2.1's built-ins, and what a where clause adds. Case does not matter. */
-export const WORDS = new Set(['sum', 'at', 'sum_back', 'shift', 'dual', 'count', 'and', 'or', 'not', 'true', 'false', 'inf'])
+/** The language's own words: its operators, and what a condition adds. Case does not matter. */
+export const WORDS = new Set(['sum', 'at', 'sum_back', 'shift', 'dual', 'count', 'position', 'and', 'or', 'not', 'true', 'false'])
 
-/** The built-ins a completion offers, in the spelling the language documents. */
-const BUILTINS = ['sum', 'at', 'sum_back', 'shift', 'dual', 'count', 'AND', 'OR', 'NOT', 'inf']
+/** The operators and words a completion offers, in the spelling the language documents. */
+const BUILTINS = ['sum', 'at', 'sum_back', 'shift', 'dual', 'count', 'position', 'AND', 'OR', 'NOT']
 
-/** Every name *text* declares; `given:` declares as its sections do. `null` while the YAML does not parse. */
-function declared(text: string): Map<string, Declared> | null {
-  const table = new Map<string, Declared>()
-  const document = parseDocument(text)
-  if (document.errors.length) return null
-  const spec = document.toJS() as Record<string, unknown> | null
-  if (!spec || typeof spec !== 'object') return table
-  const add = (sections: Record<string, unknown>) => {
-    for (const [name, [kind, section]] of Object.entries(SECTIONS)) {
-      const block = sections[name]
-      if (!block || typeof block !== 'object') continue
-      for (const [key, body] of Object.entries(block as Record<string, unknown>)) {
-        const fields = body && typeof body === 'object' ? (body as { dims?: unknown; description?: unknown }) : {}
-        table.set(key, {
-          kind,
-          section,
-          dims: Array.isArray(fields.dims) ? fields.dims.map(String) : [],
-          description: typeof fields.description === 'string' ? fields.description : undefined,
-        })
-      }
-    }
-  }
-  add(spec)
-  if (spec.given && typeof spec.given === 'object') add(spec.given as Record<string, unknown>)
-  return table
+/** What the value of a key is, by the key and the key of the block it stands in: math, dimensions, or neither. */
+export function roleOf(key: string, parent: string | null): 'math' | 'dimensions' | null {
+  if (parent === 'missing') return key === 'by' ? 'math' : null
+  if (SETS.has(key)) return 'dimensions'
+  return MATH.has(key) || (parent !== null && SHORT.has(parent)) || parent === 'links' ? 'math' : null
 }
 
-/** The file's names, rebuilt on each edit; while a half-typed line keeps the YAML from parsing, the last table stands. */
-export const names = StateField.define<Map<string, Declared>>({
-  create: (state) => declared(state.doc.toString()) ?? new Map(),
-  update: (held, tr) => (tr.docChanged ? (declared(tr.state.doc.toString()) ?? held) : held),
+/** The key of *pair* as the file writes it, and the key of the pair whose block it stands in. */
+export function keysOf(state: EditorState, pair: SyntaxNode): { key: string | null; parent: string | null } {
+  const text = (node: SyntaxNode | null | undefined) => (node ? state.sliceDoc(node.from, node.to) : null)
+  const outer = pair.parent?.parent
+  return { key: text(pair.getChild('Key')), parent: outer?.name === 'Pair' ? text(outer.getChild('Key')) : null }
+}
+
+/** The names a file declares, and apart from them the mappings of each dimension, which an expression reads as `dimension[mapping]`. */
+export interface Names {
+  declared: Map<string, Declared>
+  mappings: Map<string, Map<string, Declared>>
+}
+
+/** What *name* stands for in an expression, inside the brackets of *dimension* where it is written there. */
+export function lookUp({ declared, mappings }: Names, name: string, dimension?: string): Declared | undefined {
+  const inside = dimension === undefined ? undefined : mappings.get(declared.get(dimension)?.alias ?? dimension)?.get(name)
+  return inside ?? declared.get(name) ?? [...mappings.values()].find((held) => held.has(name))?.get(name)
+}
+
+/** Every name *text* declares; `given:` declares as its sections do. `null` while the YAML does not parse. */
+function namesIn(text: string): Names | null {
+  const names: Names = { declared: new Map(), mappings: new Map() }
+  const document = parseDocument(text)
+  if (document.errors.length) return null
+  const add = (sections: unknown) => {
+    for (const [name, [kind, section]] of Object.entries(SECTIONS))
+      for (const [key, body] of entries(entries(sections).find(([found]) => found === name)?.[1])) names.declared.set(key, declaration(kind, section, body))
+  }
+  const spec = Object.fromEntries(entries(document.toJS()))
+  add(spec)
+  add(spec.given)
+  for (const [dimension, held] of entries(spec.mappings))
+    names.mappings.set(dimension, new Map(entries(held).map(([key, body]) => [key, declaration('data', `mapping of ${dimension}`, body)])))
+  return names
+}
+
+const entries = (block: unknown): [string, unknown][] => (block && typeof block === 'object' ? Object.entries(block) : [])
+
+function declaration(kind: Kind, section: string, body: unknown): Declared {
+  const { dims, dim, alias, description } = Object.fromEntries(entries(body))
+  return {
+    kind,
+    section,
+    dims: Array.isArray(dims) ? dims.map(String) : [],
+    to: typeof dim === 'string' ? dim : undefined,
+    alias: typeof alias === 'string' ? alias : undefined,
+    description: typeof description === 'string' ? description : undefined,
+  }
+}
+
+/** The file's names, rebuilt on each edit; while a half-typed line keeps the YAML from parsing, the last ones stand. */
+export const names = StateField.define<Names>({
+  create: (state) => namesIn(state.doc.toString()) ?? { declared: new Map(), mappings: new Map() },
+  update: (held, tr) => (tr.docChanged ? (namesIn(tr.state.doc.toString()) ?? held) : held),
 })
 
 /** One line on a declaration: what it is, what it is over, and what the file says of it. */
-function describe(entry: Declared): string {
-  const over = entry.dims.length ? ` over ${entry.dims.join(' × ')}` : ''
+export function describe(entry: Declared): string {
+  const over = entry.to ? ` to ${entry.to}` : entry.dims.length ? ` over ${entry.dims.join(' × ')}` : ''
   return `${entry.section}${over}${entry.description ? ` — ${entry.description}` : ''}`
 }
 
@@ -96,14 +134,33 @@ function listOwner(doc: Text, lineNumber: number): { key: string; items: string[
 }
 
 /** The dimensions the file declares, but those in *present*, from *from*. */
-function dimensionsFrom(table: Map<string, Declared>, present: string[], from: number): CompletionResult | null {
-  const options = [...table].filter(([name, entry]) => entry.kind === 'set' && !present.includes(name)).map(option)
+function dimensionsFrom({ declared }: Names, present: string[], from: number): CompletionResult | null {
+  const options = [...declared].filter(([name, entry]) => entry.kind === 'set' && !present.includes(name)).map(option)
   return options.length ? { from, options, validFor: /^[\w-]*$/ } : null
 }
 
 /**
+ * What the value at *pos* is, by the tree, which knows what a line alone cannot say: the key inside braces, and the key
+ * that text in a block belongs to. `null` where a key is being typed.
+ */
+function roleAt(state: EditorState, pos: number): 'math' | 'dimensions' | null {
+  const line = state.doc.lineAt(pos)
+  const alone = /^\s*[\w-]*$/.test(line.text.slice(0, pos - line.from))
+  let inBlock = false
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
+    if (node.name === 'Key') return null
+    if (node.name === 'BlockLiteral') inBlock = true
+    if (node.name !== 'Pair') continue
+    const { key, parent } = keysOf(state, node)
+    return key === null || (alone && !inBlock) ? null : roleOf(key, parent)
+  }
+  return null
+}
+
+/**
  * Names the file declares, where a name goes: under `dims:`, `over:` or `along:` the dimensions not yet listed there,
- * after `over=` the dimensions, and in an expression or where clause every declared name and the language's own words.
+ * after `over=` or `along=` the dimensions, inside `dimension[…]` the mappings, and in an expression or condition every
+ * declared name and the language's own words.
  */
 export function completeNames(context: CompletionContext): CompletionResult | null {
   const table = context.state.field(names, false)
@@ -112,52 +169,27 @@ export function completeNames(context: CompletionContext): CompletionResult | nu
   const before = line.text.slice(0, context.pos - line.from)
 
   const item = /^\s*-\s*([\w-]*)$/.exec(before)
-  if (item) {
-    const owner = listOwner(context.state.doc, line.number)
-    return owner && SETS.has(owner.key) ? dimensionsFrom(table, owner.items, context.pos - item[1].length) : null
-  }
-  const flow = /^\s*(?:-\s+)?([\w-]+):\s*\[([^\]]*)$/.exec(before)
-  if (flow && SETS.has(flow[1])) {
-    const written = flow[2].split(',').map((s) => s.trim())
+  const owner = item && listOwner(context.state.doc, line.number)
+  if (item && owner) return roleOf(owner.key, null) === 'dimensions' ? dimensionsFrom(table, owner.items, context.pos - item[1].length) : null
+  const listed = /([\w-]+):\s*\[([^\]]*)$/.exec(before)
+  if (listed && roleOf(listed[1], null) === 'dimensions') {
+    const written = listed[2].split(',').map((s) => s.trim())
     const prefix = written.pop() ?? ''
     return dimensionsFrom(table, written, context.pos - prefix.length)
   }
-  const value = /^\s*(?:-\s+)?([\w-]+):\s*(.*)$/.exec(before)
-  if (!value) return null
-  if (SETS.has(value[1]) && /^[\w-]*$/.test(value[2])) return dimensionsFrom(table, [], context.pos - value[2].length)
-  if (!MATH.has(value[1])) return null
   const word = context.matchBefore(/[A-Za-z_]\w*/)
-  if (!word && !context.explicit) return null
   const from = word?.from ?? context.pos
-  if (/\bover\s*=\s*$/.test(line.text.slice(0, from - line.from))) return dimensionsFrom(table, [], from)
-  const words: Completion[] = BUILTINS.map((label) => ({ label, type: 'keyword', detail: 'mathspec' }))
-  return { from, options: [...[...table].map(option), ...words], validFor: /^\w*$/ }
-}
-
-/** The declaration of the name under the cursor, where it sits in an expression, a where clause or a list of dimensions. */
-export function hoverName(view: EditorView, pos: number): Tooltip | null {
-  const table = view.state.field(names, false)
-  if (!table) return null
-  const line = view.state.doc.lineAt(pos)
-  const opened = /^\s*(?:-\s+)?([\w-]+):/.exec(line.text)
-  const inValue = opened && (MATH.has(opened[1]) || SETS.has(opened[1])) && pos - line.from >= opened[0].length
-  const inItem = !opened && /^\s*-\s/.test(line.text) && SETS.has(listOwner(view.state.doc, line.number)?.key ?? '')
-  if (!inValue && !inItem) return null
-  for (const found of line.text.matchAll(/[A-Za-z_]\w*/g)) {
-    const from = line.from + found.index
-    const entry = table.get(found[0])
-    if (pos < from || pos > from + found[0].length || !entry) continue
-    return {
-      pos: from,
-      end: from + found[0].length,
-      above: true,
-      create: () => {
-        const dom = document.createElement('div')
-        dom.className = 'cm-schema-hover'
-        dom.textContent = `${found[0]}: ${describe(entry)}`
-        return { dom }
-      },
-    }
+  const opened = /^\s*(?:-\s+)?([\w-]+):\s+(?![{[>|])/.exec(before)
+  const role = (opened && roleOf(opened[1], null)) ?? roleAt(context.state, context.pos)
+  if (!role || (!word && !context.explicit)) return null
+  if (role === 'dimensions') return dimensionsFrom(table, [], from)
+  const written = before.slice(0, from - line.from)
+  if (/\b(over|along)\s*=\s*\[?(\s*\w+\s*,)*\s*$/.test(written)) return dimensionsFrom(table, [], from)
+  const dimension = /(\w+)\[[\w\s,]*$/.exec(written)?.[1]
+  if (dimension) {
+    const held = table.mappings.get(table.declared.get(dimension)?.alias ?? dimension)
+    return held ? { from, options: [...held].map(option), validFor: /^\w*$/ } : null
   }
-  return null
+  const words: Completion[] = BUILTINS.map((label) => ({ label, type: 'keyword', detail: 'mathspec' }))
+  return { from, options: [...[...table.declared].map(option), ...words], validFor: /^\w*$/ }
 }

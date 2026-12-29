@@ -1,99 +1,96 @@
 import { syntaxTree } from '@codemirror/language'
-import type { Range } from '@codemirror/state'
-import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import type { EditorState } from '@codemirror/state'
+import { Decoration, type DecorationSet, type EditorView, type Tooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
-import { type Declared, MATH, names, SETS, WORDS } from './specNames'
+import { type Declared, describe, keysOf, type Kind, lookUp, type Names, names, roleOf, WORDS } from './specNames.js'
 
-const TOKEN = /(\.?inf\b)|([A-Za-z_]\w*)(\s*=(?!=))?|(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+)|('[^']*'|"[^"]*")|(==|!=|<=|>=|\*\*|[<>+\-*/=])/g
+const TOKEN = /([A-Za-z_]\w*)(\s*=(?!=))?|(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+)|('[^']*'|"[^"]*")|(==|!=|<=|>=|\*\*|[<>+\-*/=])/g
 
-const mark = (cls: string, title?: string) => Decoration.mark({ class: `cm-ms-${cls}`, attributes: title ? { title } : undefined })
-const marks = {
-  set: mark('set'),
-  data: mark('data'),
-  choice: mark('choice'),
-  constraint: mark('constraint'),
-  word: mark('word'),
-  operator: mark('operator'),
-  literal: mark('literal'),
-  prose: mark('prose'),
-  unknown: mark('unknown', 'declared nowhere in this file'),
+/** A stretch of the file with a colour of its own, and the declaration behind it where it is a name. */
+export interface Span {
+  from: number
+  to: number
+  kind: Kind | 'operator' | 'literal' | 'prose' | 'unknown'
+  declared?: Declared
 }
 
-const keyOf = (view: EditorView, pair: SyntaxNode) => {
-  const key = pair.getChild('Key')
-  return key ? view.state.doc.sliceString(key.from, key.to) : null
-}
+/** An unquoted scalar, which `@lezer/yaml` names by its type from 1.1 on, such as `NullLiteral`, and `Literal` before. */
+const PLAIN = /^(Bool|Int|Float|Null)?Literal$/
 
 /** The value of *pair*: its last child, where that is not the key or the colon. */
 const valueOf = (pair: SyntaxNode) => (pair.lastChild && !['Key', ':'].includes(pair.lastChild.name) ? pair.lastChild : null)
 
-/** The key of the pair that holds the mapping *pair* sits in, such as `assumptions` for an assumption. */
-const parentKey = (view: EditorView, pair: SyntaxNode) => {
-  const outer = pair.parent?.parent
-  return outer?.name === 'Pair' ? keyOf(view, outer) : null
+/** The text of the scalar *node* and where it starts: inside its quotes, or under the header of a block. `null` for a list or a mapping. */
+function textOf(state: EditorState, node: SyntaxNode): [string, number] | null {
+  if (PLAIN.test(node.name)) return [state.sliceDoc(node.from, node.to), node.from]
+  if (node.name === 'QuotedLiteral') return [state.sliceDoc(node.from + 1, node.to - 1), node.from + 1]
+  const content = node.name === 'BlockLiteral' ? node.getChild('BlockLiteralContent') : null
+  return content && [state.sliceDoc(content.from, content.to), content.from]
 }
 
-/** Marks over one expression or where clause at *from*, each name by what it is declared as. */
-function mathMarks(text: string, from: number, table: Map<string, Declared>, flagUnknown: boolean, out: Range<Decoration>[]) {
+/** The scalars *value* holds: itself, or the items of a list. */
+const scalars = (value: SyntaxNode) => [value, ...value.getChildren('Item').flatMap((item) => item.firstChild ?? [])]
+
+/** The spans of one expression or condition at *from*. In a macro's *template* a name declared nowhere is an argument, so it is no span. */
+function mathSpans(text: string, from: number, table: Names, template: boolean): Span[] {
+  const out: Span[] = []
   for (const found of text.matchAll(TOKEN)) {
-    const [, inf, name, keyword, number, quoted, operator] = found
+    const [all, name, keyword, number, quoted, operator] = found
     const at = from + found.index
-    if (inf || number || quoted) out.push(marks.literal.range(at, at + found[0].length))
-    else if (operator) out.push(marks.operator.range(at, at + operator.length))
-    else if (name) {
-      const kind = keyword || WORDS.has(name.toLowerCase()) ? 'word' : table.get(name)?.kind
-      const decoration = kind ? marks[kind] : flagUnknown ? marks.unknown : null
-      if (decoration) out.push(decoration.range(at, at + name.length))
+    if (number || quoted) out.push({ from: at, to: at + all.length, kind: 'literal' })
+    else if (operator) out.push({ from: at, to: at + all.length, kind: 'operator' })
+    else if (keyword || WORDS.has(name.toLowerCase())) out.push({ from: at, to: at + name.length, kind: 'word' })
+    else {
+      const declared = lookUp(table, name, /(\w+)\[[\w\s,]*$/.exec(text.slice(0, found.index))?.[1])
+      if (declared || !template) out.push({ from: at, to: at + name.length, kind: declared?.kind ?? 'unknown', declared })
     }
   }
+  return out
 }
 
-/** The span of *node*'s text inside its quotes, if it has them. */
-const inner = (view: EditorView, node: SyntaxNode): [string, number] => {
-  const text = view.state.doc.sliceString(node.from, node.to)
-  return node.name === 'QuotedLiteral' ? [text.slice(1, -1), node.from + 1] : [text, node.from]
-}
-
-function build(view: EditorView): DecorationSet {
-  const table = view.state.field(names)
-  const out: Range<Decoration>[] = []
-  for (const { from, to } of view.visibleRanges) {
-    syntaxTree(view.state).iterate({
-      from,
-      to,
-      enter: (ref) => {
-        if (ref.name !== 'Pair') return
-        const pair = ref.node
-        const key = keyOf(view, pair)
-        const value = valueOf(pair)
-        if (!key || !value) return
-        const scalar = value.name === 'Literal' || value.name === 'QuotedLiteral'
-        if (scalar && (MATH.has(key) || parentKey(view, pair) === 'assumptions')) {
-          const [text, start] = inner(view, value)
-          mathMarks(text, start, table, key !== 'template', out)
-        } else if (SETS.has(key)) {
-          const items = scalar ? [value] : value.getChildren('Item').map((item) => item.firstChild).filter((n): n is SyntaxNode => !!n)
-          for (const item of items) {
-            const [text, start] = inner(view, item)
-            out.push((table.get(text)?.kind === 'set' ? marks.set : marks.unknown).range(start, start + text.length))
-          }
-        } else if (key === 'description') {
-          out.push(marks.prose.range(value.from, value.to))
-        } else if (value.name === 'Literal' && /^(-?\d+\.?\d*([eE][-+]?\d+)?|true|false|null|~|\.?inf)$/i.test(view.state.doc.sliceString(value.from, value.to))) {
-          out.push(marks.literal.range(value.from, value.to))
+/** What the file's own language colours between *from* and *to*, beyond what YAML's grammar can tell. */
+export function spans(state: EditorState, from: number, to: number): Span[] {
+  const table = state.field(names)
+  const out: Span[] = []
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: ({ name, node: pair }) => {
+      const value = name === 'Pair' ? valueOf(pair) : null
+      const { key, parent } = keysOf(state, pair)
+      if (!value || !key) return
+      if (PLAIN.test(value.name) && /^(-?\d+\.?\d*([eE][-+]?\d+)?|true|false|null|~)$/i.test(state.sliceDoc(value.from, value.to)))
+        return void out.push({ from: value.from, to: value.to, kind: 'literal' })
+      if (key === 'description') return void out.push({ from: value.from, to: value.to, kind: 'prose' })
+      const role = roleOf(key, parent)
+      if (!role) return
+      for (const [text, start] of scalars(value).map((node) => textOf(state, node)).filter((found) => found !== null)) {
+        if (role === 'math') out.push(...mathSpans(text, start, table, key === 'template'))
+        else {
+          const declared = table.declared.get(text)
+          out.push({ from: start, to: start + text.length, kind: declared?.kind === 'set' ? 'set' : 'unknown', declared })
         }
-      },
-    })
-  }
-  return Decoration.set(out, true)
+      }
+    },
+  })
+  return out.filter((span) => span.to > span.from)
 }
+
+const mark = (kind: Span['kind']) =>
+  Decoration.mark({ class: `cm-ms-${kind}`, attributes: kind === 'unknown' ? { title: 'declared nowhere in this file' } : undefined })
+
+const build = (view: EditorView): DecorationSet =>
+  Decoration.set(
+    view.visibleRanges.flatMap(({ from, to }) => spans(view.state, from, to).map((span) => mark(span.kind).range(span.from, span.to))),
+    true,
+  )
 
 /**
- * Colour a spec by meaning, beyond what YAML's grammar can tell: names in an expression or where clause by the section
+ * Colour a spec by meaning, beyond what YAML's grammar can tell: names in an expression or condition by the section
  * that declares them, dimension lists, descriptions as prose, and plain numbers, booleans and nulls as literals. A
  * name the file declares nowhere is underlined, outside a macro's template, whose own arguments are names too. The
- * names come from the editor's own table, [`names`](./specNames.ts), which completion and hover read too.
+ * names come from the editor's own table, `names`, which completion and hover read too.
  */
 export const specHighlight = [
   names,
@@ -111,3 +108,21 @@ export const specHighlight = [
     { decorations: (plugin) => plugin.decorations },
   ),
 ]
+
+/** The declaration of the name under the cursor, where it sits in an expression, a condition or a list of dimensions. */
+export function hoverName(view: EditorView, pos: number): Tooltip | null {
+  const span = spans(view.state, pos, pos).find((s) => s.declared && s.from <= pos && pos <= s.to)
+  if (!span?.declared) return null
+  const text = `${view.state.sliceDoc(span.from, span.to)}: ${describe(span.declared)}`
+  return {
+    pos: span.from,
+    end: span.to,
+    above: true,
+    create: () => {
+      const dom = document.createElement('div')
+      dom.className = 'cm-schema-hover'
+      dom.textContent = text
+      return { dom }
+    },
+  }
+}

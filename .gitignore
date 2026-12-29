@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.mathspec/
+test-results/
+playwright-report/
